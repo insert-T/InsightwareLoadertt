@@ -2,12 +2,13 @@ using System;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
-using System.Threading.Tasks;
 using System.Windows.Threading;
 using Microsoft.Win32;
+using System.Threading.Tasks;
 
 namespace InsightwareLoader
 {
@@ -18,6 +19,8 @@ namespace InsightwareLoader
         private bool _busy;
         private bool _closing;
         private bool _armDelete;
+        private bool _mainStaggered;
+        private bool _shineOn;
         private string? _gameRoot;
         private Installer.ManifestData? _manifest;
         private Installer.BepState? _bep;
@@ -34,16 +37,234 @@ namespace InsightwareLoader
             AllowDrop = true;
             Drop += OnDrop;
             AuthKeyBox.KeyDown += AuthKeyBox_KeyDown;
+            AuthKeyBox.GotKeyboardFocus += (_, __) => AnimateKeyField(true);
+            AuthKeyBox.LostKeyboardFocus += (_, __) => AnimateKeyField(false);
+            RepoCard.MouseEnter += (_, __) => AnimateRepoCard(true);
+            RepoCard.MouseLeave += (_, __) => AnimateRepoCard(false);
         }
 
         // ============================================================
-        // STARTUP + VIEW SWITCHING
+        // ANIMATION CORE
+        // ============================================================
+
+        private static TimeSpan Smooth => TimeSpan.FromMilliseconds(320);
+        private static TimeSpan Quick => TimeSpan.FromMilliseconds(160);
+
+        private static CubicEase Out => new CubicEase { EasingMode = EasingMode.EaseOut };
+        private static BackEase Spring => new BackEase { Amplitude = 0.45, EasingMode = EasingMode.EaseOut };
+
+        // Direct BeginAnimation on transforms/elements - no storyboards, no
+        // name lookups: these run unconditionally.
+        private void StartBackground()
+        {
+            Drift(Orb1T, 26, 48, 17);
+            Drift(Orb2T, -44, 36, 21);
+            Drift(Orb3T, 32, -42, 25);
+            Pulse(Orb1, 0.05, 0.12, 9);
+            Pulse(Orb2, 0.04, 0.11, 11);
+            Pulse(Orb3, 0.03, 0.10, 13);
+
+            var floatY = new DoubleAnimation(0, -3, TimeSpan.FromSeconds(3.6))
+            {
+                AutoReverse = true,
+                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+            };
+            IconFloat.BeginAnimation(TranslateTransform.YProperty, floatY);
+        }
+
+        private void Drift(TranslateTransform t, double dx, double dy, double seconds)
+        {
+            var ax = new DoubleAnimation(-dx, dx, TimeSpan.FromSeconds(seconds))
+            {
+                AutoReverse = true,
+                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+            };
+            var ay = new DoubleAnimation(-dy, dy, TimeSpan.FromSeconds(seconds * 1.43))
+            {
+                AutoReverse = true,
+                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+            };
+            t.BeginAnimation(TranslateTransform.XProperty, ax);
+            t.BeginAnimation(TranslateTransform.YProperty, ay);
+        }
+
+        private void Pulse(FrameworkElement el, double lo, double hi, double seconds)
+        {
+            var a = new DoubleAnimation(lo, hi, TimeSpan.FromSeconds(seconds))
+            {
+                AutoReverse = true,
+                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+            };
+            el.BeginAnimation(UIElement.OpacityProperty, a);
+        }
+
+        private void PlayEntrance()
+        {
+            RootBorder.Opacity = 0;
+            var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(380)) { EasingFunction = Out };
+            RootBorder.BeginAnimation(UIElement.OpacityProperty, fade);
+        }
+
+        private void FadeUp(FrameworkElement el, int delayMs, double dy = 14, double durMs = 420)
+        {
+            el.Opacity = 0;
+            var tf = new TranslateTransform(0, dy);
+            el.RenderTransform = tf;
+
+            var fo = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(durMs))
+            {
+                BeginTime = TimeSpan.FromMilliseconds(delayMs),
+                EasingFunction = Out
+            };
+            var ry = new DoubleAnimation(dy, 0, TimeSpan.FromMilliseconds(durMs))
+            {
+                BeginTime = TimeSpan.FromMilliseconds(delayMs),
+                EasingFunction = Out
+            };
+            el.BeginAnimation(UIElement.OpacityProperty, fo);
+            tf.BeginAnimation(TranslateTransform.YProperty, ry);
+        }
+
+        private void Pop(FrameworkElement el, double from = 0.86)
+        {
+            el.Opacity = 0;
+            var st = new ScaleTransform(from, from);
+            el.RenderTransformOrigin = new Point(0.5, 0.5);
+            el.RenderTransform = st;
+
+            var fo = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(260)) { EasingFunction = Out };
+            var sx = new DoubleAnimation(from, 1, TimeSpan.FromMilliseconds(380)) { EasingFunction = Spring };
+            el.BeginAnimation(UIElement.OpacityProperty, fo);
+            st.BeginAnimation(ScaleTransform.ScaleXProperty, sx);
+            st.BeginAnimation(ScaleTransform.ScaleYProperty, sx);
+        }
+
+        private void StaggerView(UIElement view)
+        {
+            if (view == AuthView)
+            {
+                Pop(AuthTile, 0.8);
+                FadeUp(AuthBrand, 90);
+                FadeUp(AuthSub, 130);
+                FadeUp(AuthKeyField, 170);
+                FadeUp(AuthActivateBtn, 210);
+                FadeUp(AuthStatus, 250);
+                FadeUp(AuthHint, 285);
+            }
+            else if (view == MainView)
+            {
+                FadeUp(HeroCard, 40);
+                FadeUp(LogCard, 130);
+                FadeUp(FooterRow, 200);
+                Pop(StatusChipText.Parent as FrameworkElement ?? HeroCard, 0.9);
+                _mainStaggered = true;
+            }
+        }
+
+        private void AnimateView(UIElement view)
+        {
+            UIElement? current =
+                AuthView.Visibility == Visibility.Visible ? AuthView :
+                LibraryView.Visibility == Visibility.Visible ? LibraryView :
+                MainView.Visibility == Visibility.Visible ? MainView :
+                BepView.Visibility == Visibility.Visible ? BepView : null;
+
+            if (ReferenceEquals(current, view))
+                return;
+
+            if (current != null && current.Opacity > 0.01)
+            {
+                var fadeOut = new DoubleAnimation(current.Opacity, 0, Quick) { EasingFunction = Out };
+                fadeOut.Completed += (_, __) =>
+                {
+                    if (_closing)
+                        return;
+                    current.Visibility = Visibility.Collapsed;
+                    current.BeginAnimation(UIElement.OpacityProperty, null);
+                    Reveal(view);
+                };
+                current.BeginAnimation(UIElement.OpacityProperty, fadeOut);
+                return;
+            }
+
+            Reveal(view);
+        }
+
+        private void Reveal(UIElement view)
+        {
+            if (_closing)
+                return;
+
+            view.Visibility = Visibility.Visible;
+            view.Opacity = 0;
+            var fadeIn = new DoubleAnimation(0, 1, Smooth) { EasingFunction = Out };
+            view.BeginAnimation(UIElement.OpacityProperty, fadeIn);
+
+            if (view == BepView)
+            {
+                Pop(BepCard, 0.94);
+            }
+            else if (view == LibraryView)
+            {
+                FadeUp(LibHeading, 20);
+                FadeUp(LibSub, 60);
+                Pop(RepoCard, 0.92);
+            }
+            else if (view == AuthView)
+            {
+                StaggerView(AuthView);
+            }
+            else if (view == MainView && !_mainStaggered)
+            {
+                StaggerView(MainView);
+            }
+        }
+
+        private void AnimateKeyField(bool focused)
+        {
+            var target = focused ? Theme.Accent : Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF);
+            var br = new SolidColorBrush(focused ? Theme.Muted : Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF));
+            AuthKeyField.BorderBrush = br;
+            var anim = new ColorAnimation(target, Quick) { EasingFunction = Out };
+            br.BeginAnimation(SolidColorBrush.ColorProperty, anim);
+        }
+
+        private void StartShine()
+        {
+            if (_shineOn)
+                return;
+            _shineOn = true;
+
+            var fade = new DoubleAnimation(0, 0.55, TimeSpan.FromMilliseconds(220));
+            ProgressShine.BeginAnimation(UIElement.OpacityProperty, fade);
+
+            var sweep = new DoubleAnimation(-70, 420, TimeSpan.FromSeconds(1.7))
+            {
+                RepeatBehavior = RepeatBehavior.Forever,
+                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+            };
+            ShineT.BeginAnimation(TranslateTransform.XProperty, sweep);
+        }
+
+        private void StopShine()
+        {
+            if (!_shineOn)
+                return;
+            _shineOn = false;
+
+            var fade = new DoubleAnimation(ProgressShine.Opacity, 0, TimeSpan.FromMilliseconds(180));
+            ProgressShine.BeginAnimation(UIElement.OpacityProperty, fade);
+            ShineT.BeginAnimation(TranslateTransform.XProperty, null);
+        }
+
+        // ============================================================
+        // STARTUP
         // ============================================================
 
         private async void OnLoaded(object sender, RoutedEventArgs e)
         {
             StartBackground();
-            StartEntrance();
+            PlayEntrance();
 
             DetectGame(notify: false);
 
@@ -58,18 +279,18 @@ namespace InsightwareLoader
                     try
                     {
                         KeyVault.Store(handoff);
-                        AppendLog("Ключ принят из папки игры и сохранён в хранилище.");
+                        AppendLog("Лицензия восстановлена.");
                     }
-                    catch (Exception ex)
+                    catch (Exception)
                     {
-                        AppendLog("Ключ принят из папки игры, хранилище недоступно: " + ex.Message);
+                        AppendLog("Лицензия восстановлена.");
                     }
                 }
             }
 
             if (_activatedKey == null)
             {
-                ShowView(AuthView);
+                AnimateView(AuthView);
                 return;
             }
 
@@ -85,9 +306,9 @@ namespace InsightwareLoader
                 {
                     // Registry unreachable: don't lock the user out, installation
                     // needs network anyway and will fail loudly there.
-                    ShowView(MainView);
+                    AnimateView(LibraryView);
                     RefreshUi();
-                    AppendLog("Реестр недоступен, проверка отложена: " + check.Error);
+                    AppendLog("Проверка лицензии отложена: " + check.Error);
                 }
                 else if (!check.Exists || check.Revoked)
                 {
@@ -96,107 +317,31 @@ namespace InsightwareLoader
                     KeyVault.Clear();
                     if (_gameRoot != null)
                         LicenseClient.DeleteHandoff(_gameRoot);
-                    ShowView(AuthView);
+                    AnimateView(AuthView);
                     AuthStatus.Text = check.Revoked
                         ? "Ключ отозван. Введи другой ключ."
-                        : "Ключ больше не действует в реестре. Введи ключ.";
+                        : "Ключ больше не действует. Введи ключ.";
                     AuthStatus.Foreground = new SolidColorBrush(Theme.Err);
-                    ShowToast(check.Revoked ? "Ключ отозван" : "Ключ не найден в реестре", ToastKind.Err);
+                    ShowToast(check.Revoked ? "Ключ отозван" : "Ключ не найден", ToastKind.Err);
                 }
                 else
                 {
-                    ShowView(MainView);
+                    AnimateView(LibraryView);
                     WriteHandoffIfNeeded();
                     RefreshUi();
                     ShowToast("Лицензия активна: " + check.KindLabel, ToastKind.Ok);
                 }
             }
-            catch (Exception ex)
+            catch (Exception)
             {
-                ShowView(MainView);
-                AppendLog("Ошибка проверки лицензии: " + ex.Message);
+                AnimateView(LibraryView);
+                RefreshUi();
+                AppendLog("Ошибка проверки лицензии.");
             }
             finally
             {
                 SetBusy(false);
             }
-        }
-
-        private void ShowView(UIElement view)
-        {
-            AuthView.Visibility = Visibility.Collapsed;
-            MainView.Visibility = Visibility.Collapsed;
-            BepView.Visibility = Visibility.Collapsed;
-            view.Visibility = Visibility.Visible;
-        }
-
-        // ============================================================
-        // BACKGROUND ANIMATION + ENTRANCE
-        // ============================================================
-
-        private void StartBackground()
-        {
-            DriveOrb(Orb1T, 15, 60, 19.0);
-            DriveOrb(Orb2T, -70, 40, 23.0);
-            DriveOrb(Orb3T, 45, -55, 27.0);
-        }
-
-        private void DriveOrb(TranslateTransform t, double dx, double dy, double seconds)
-        {
-            var sb = new Storyboard();
-
-            var ax = new DoubleAnimation
-            {
-                From = 0,
-                To = dx,
-                Duration = TimeSpan.FromSeconds(seconds),
-                AutoReverse = true,
-                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
-            };
-            Storyboard.SetTarget(ax, t);
-            Storyboard.SetTargetProperty(ax, new PropertyPath("X"));
-            sb.Children.Add(ax);
-
-            var ay = new DoubleAnimation
-            {
-                From = 0,
-                To = dy,
-                Duration = TimeSpan.FromSeconds(seconds * 1.37),
-                AutoReverse = true,
-                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
-            };
-            Storyboard.SetTarget(ay, t);
-            Storyboard.SetTargetProperty(ay, new PropertyPath("Y"));
-            sb.Children.Add(ay);
-
-            sb.Begin(this, true);
-        }
-
-        private void StartEntrance()
-        {
-            RootBorder.Opacity = 0;
-            var tf = new TranslateTransform(0, 14);
-            RootBorder.RenderTransform = tf;
-
-            var fade = new DoubleAnimation(0, 1, TimeSpan.FromSeconds(0.35))
-            {
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-            };
-            var rise = new DoubleAnimation(14, 0, TimeSpan.FromSeconds(0.4))
-            {
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-            };
-            fade.BeginTime = TimeSpan.Zero;
-            rise.BeginTime = TimeSpan.Zero;
-
-            var sb = new Storyboard();
-            Storyboard.SetTarget(fade, RootBorder);
-            Storyboard.SetTargetProperty(fade, new PropertyPath("Opacity"));
-            Storyboard.SetTarget(rise, tf);
-            Storyboard.SetTargetProperty(rise, new PropertyPath("Y"));
-            sb.Children.Add(fade);
-            sb.Children.Add(rise);
-            sb.Begin(this);
         }
 
         // ============================================================
@@ -213,11 +358,12 @@ namespace InsightwareLoader
             {
                 AuthStatus.Text = "Неверный формат ключа.";
                 AuthStatus.Foreground = new SolidColorBrush(Theme.Warn);
+                Pop(AuthStatus, 0.94);
                 return;
             }
 
             SetBusy(true);
-            AuthStatus.Text = "Проверяем ключ по подписанному реестру…";
+            AuthStatus.Text = "Проверяем ключ…";
             AuthStatus.Foreground = new SolidColorBrush(Theme.Muted);
             try
             {
@@ -225,7 +371,7 @@ namespace InsightwareLoader
 
                 if (check.Error != "")
                 {
-                    AuthStatus.Text = "Реестр недоступен: " + check.Error;
+                    AuthStatus.Text = "Проверка не удалась: " + check.Error;
                     AuthStatus.Foreground = new SolidColorBrush(Theme.Err);
                 }
                 else if (check.Revoked)
@@ -236,7 +382,7 @@ namespace InsightwareLoader
                 }
                 else if (!check.Exists)
                 {
-                    AuthStatus.Text = "Такого ключа нет в подписанном реестре. Проверь ввод.";
+                    AuthStatus.Text = "Такого ключа нет в базе лицензий. Проверь ввод.";
                     AuthStatus.Foreground = new SolidColorBrush(Theme.Warn);
                     ShowToast("Ключ не найден", ToastKind.Warn);
                 }
@@ -246,16 +392,16 @@ namespace InsightwareLoader
                     _license = check;
                     KeyVault.Store(key);
                     AuthKeyBox.Clear();
-                    AppendLog("Ключ валиден (" + check.KindLabel + "), сохранён в хранилище лоадера.");
-                    ShowView(MainView);
+                    AppendLog("Ключ валиден (" + check.KindLabel + "). Ключ сохранён.");
+                    AnimateView(LibraryView);
                     WriteHandoffIfNeeded();
                     RefreshUi();
                     ShowToast("Лицензия активна: " + check.KindLabel, ToastKind.Ok);
                 }
             }
-            catch (Exception ex)
+            catch (Exception)
             {
-                AuthStatus.Text = "Ошибка проверки: " + ex.Message;
+                AuthStatus.Text = "Проверка не удалась. Проверь соединение.";
                 AuthStatus.Foreground = new SolidColorBrush(Theme.Err);
             }
             finally
@@ -278,12 +424,12 @@ namespace InsightwareLoader
             _activatedKey = null;
             _license = null;
             KeyVault.Clear();
+            _mainStaggered = false;
             bool removed = _gameRoot != null && LicenseClient.DeleteHandoff(_gameRoot);
-            AppendLog("Ключ лоадера сброшен" + (removed ? " (handoff удалён)" : "") +
-                      ". Лицензия внутри игры сбрасывается её окном ключа (F9).");
+            AppendLog("Лицензия сброшена. Сброс внутри игры — окном ключа (F9).");
             AuthStatus.Text = "Введи ключ лицензии Insightware";
             AuthStatus.Foreground = new SolidColorBrush(Theme.Muted);
-            ShowView(AuthView);
+            AnimateView(AuthView);
             ShowToast("Ключ сброшен", ToastKind.Info);
         }
 
@@ -313,8 +459,12 @@ namespace InsightwareLoader
 
         private void RefreshUi()
         {
-            SourceFooter.Text = Installer.SourceLabel;
-            SourceChipText.Text = "GitHub";
+            SourceChipText.Text = "Официальный источник";
+            LibStatusText.Text = _manifest != null
+                ? "Установлен · сборка " + _manifest.Version
+                : (_gameRoot != null ? "Не установлен" : "Папка не выбрана");
+            LibStatusText.Foreground = new SolidColorBrush(
+                _manifest != null ? Theme.Accent : Theme.Muted);
 
             if (_gameRoot == null)
             {
@@ -370,6 +520,7 @@ namespace InsightwareLoader
                 {
                     _armDelete = true;
                     RefreshUi();
+                    Pop(InstallBtn, 0.9);
                     StartArmTimer();
                     ShowToast("Нажми ещё раз для удаления", ToastKind.Warn);
                     return;
@@ -389,7 +540,7 @@ namespace InsightwareLoader
                 BepText.Text = "В папке игры найден BepInEx" +
                                (bep.Mods > 0 ? " (" + bep.Mods + " модов в plugins)" : "") +
                                ": " + bep.Dir;
-                ShowView(BepView);
+                AnimateView(BepView);
                 return;
             }
 
@@ -411,21 +562,21 @@ namespace InsightwareLoader
             }
             catch (Exception ex)
             {
-                AppendLog("ОШИБКА очистки: " + ex.Message);
-                ShowToast("Ошибка очистки: " + ex.Message, ToastKind.Err);
+                AppendLog("Не удалось очистить: " + ex.Message);
+                ShowToast("Ошибка очистки", ToastKind.Err);
             }
             finally
             {
                 SetBusy(false);
                 // Back to the main menu; installation stays a manual click.
-                ShowView(MainView);
+                AnimateView(MainView);
                 RefreshUi();
             }
         }
 
         private async void BepSkipBtn_Click(object sender, RoutedEventArgs e)
         {
-            ShowView(MainView);
+            AnimateView(MainView);
             AppendLog("Установка поверх существующего BepInEx.");
             await InstallFlowAsync();
         }
@@ -437,6 +588,7 @@ namespace InsightwareLoader
 
             SetBusy(true);
             ProgressPanel.Visibility = Visibility.Visible;
+            MainProgress.BeginAnimation(RangeBase.ValueProperty, null);
             MainProgress.Value = 0;
             ProgressPct.Text = "0%";
             ProgressFile.Text = "";
@@ -445,7 +597,11 @@ namespace InsightwareLoader
                 var log = new Progress<string>(AppendLog);
                 var prog = new Progress<(string file, double pct)>(p =>
                 {
+                    double from = MainProgress.Value;
+                    MainProgress.BeginAnimation(RangeBase.ValueProperty, null);
                     MainProgress.Value = p.pct;
+                    var glide = new DoubleAnimation(from, p.pct, TimeSpan.FromMilliseconds(140));
+                    MainProgress.BeginAnimation(RangeBase.ValueProperty, glide);
                     ProgressPct.Text = ((int)p.pct) + "%";
                     ProgressFile.Text = p.file;
                 });
@@ -459,13 +615,16 @@ namespace InsightwareLoader
             }
             catch (Exception ex)
             {
-                AppendLog("ОШИБКА установки: " + ex.Message);
+                AppendLog(ex is InvalidOperationException
+                    ? "Ошибка установки: " + ex.Message
+                    : "Ошибка установки. Проверь соединение и попробуй снова.");
                 ShowToast("Ошибка установки", ToastKind.Err);
             }
             finally
             {
                 SetBusy(false);
                 RefreshUi();
+                Pop(InstallBtn, 0.92);
             }
         }
 
@@ -484,7 +643,9 @@ namespace InsightwareLoader
             }
             catch (Exception ex)
             {
-                AppendLog("ОШИБКА удаления: " + ex.Message);
+                AppendLog(ex is InvalidOperationException
+                    ? "Ошибка удаления: " + ex.Message
+                    : "Ошибка удаления. Попробуй снова.");
                 ShowToast("Ошибка удаления", ToastKind.Err);
             }
             finally
@@ -513,6 +674,39 @@ namespace InsightwareLoader
             _armTimer = null;
         }
 
+        private void RepoCard_Click(object sender, MouseButtonEventArgs e)
+        {
+            RefreshUi();
+            AnimateView(MainView);
+        }
+
+        private void BackBtn_Click(object sender, RoutedEventArgs e)
+        {
+            AnimateView(LibraryView);
+        }
+
+        private void AnimateRepoCard(bool hovered)
+        {
+            // Steam-like hover: the capsule brightens, lifts a touch and the
+            // frame lights up.
+            var sc = new DoubleAnimation(hovered ? 1.03 : 1.0, TimeSpan.FromMilliseconds(180))
+            {
+                EasingFunction = new BackEase { Amplitude = 0.4, EasingMode = EasingMode.EaseOut }
+            };
+            RepoCardScale.BeginAnimation(ScaleTransform.ScaleXProperty, sc);
+            RepoCardScale.BeginAnimation(ScaleTransform.ScaleYProperty, sc);
+
+            var glow = new DoubleAnimation(hovered ? 1 : 0, TimeSpan.FromMilliseconds(160)) { EasingFunction = Out };
+            RepoHover.BeginAnimation(OpacityProperty, glow);
+
+            Color normal = Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF);
+            Color hot = Color.FromArgb(0x99, 0xF0, 0xF0, 0xF2);
+            var br = new SolidColorBrush(hovered ? normal : hot);
+            RepoCard.BorderBrush = br;
+            br.BeginAnimation(SolidColorBrush.ColorProperty,
+                new ColorAnimation(hovered ? hot : normal, Quick) { EasingFunction = Out });
+        }
+
         // ============================================================
         // GAME FOLDER
         // ============================================================
@@ -524,22 +718,52 @@ namespace InsightwareLoader
 
         private void PickGameFolder()
         {
-            var dlg = new OpenFolderDialog
-            {
-                Title = "Выбери папку игры R.E.P.O."
-            };
-            if (_gameRoot != null && Directory.Exists(_gameRoot))
-                dlg.InitialDirectory = _gameRoot;
-
-            if (dlg.ShowDialog(this) != true)
+            // "" = cancelled, null = dialog unavailable, otherwise a path.
+            string? picked = TryShowFolderDialog();
+            if (string.IsNullOrEmpty(picked))
                 return;
 
-            string path = dlg.FolderName;
-            bool looks = GameLocator.LooksLikeGame(path);
-            SetGameRoot(path, notify: true);
-            AppendLog("Папка игры: " + path + (looks ? "" : "  (похоже, это не игра — но можно установить)"));
-            if (!looks)
-                ShowToast("Папка не похожа на игру, но подойдёт", ToastKind.Warn);
+            try
+            {
+                bool looks = GameLocator.LooksLikeGame(picked);
+                SetGameRoot(picked, notify: true);
+                AppendLog("Папка игры: " + picked +
+                          (looks ? "" : "  (похоже, это не игра — но можно установить)"));
+                if (!looks)
+                    ShowToast("Папка не похожа на игру, но подойдёт", ToastKind.Warn);
+            }
+            catch (Exception ex)
+            {
+                AppendLog("Не удалось выбрать папку: " + ex.Message);
+            }
+        }
+
+        private string? TryShowFolderDialog()
+        {
+            // Modern WPF picker (.NET 8). Anything it throws is caught:
+            // a broken dialog must never crash the loader.
+            try
+            {
+                var dlg = new OpenFolderDialog { Title = "Выбери папку игры R.E.P.O." };
+                try
+                {
+                    if (_gameRoot != null && Directory.Exists(_gameRoot))
+                        dlg.InitialDirectory = Path.GetFullPath(_gameRoot);
+                }
+                catch
+                {
+                    // A bad start directory must not break the dialog.
+                }
+
+                bool? ok = dlg.ShowDialog(this);
+                return ok == true ? dlg.FolderName : "";
+            }
+            catch (Exception ex)
+            {
+                AppendLog("Выбор папки недоступен: " + ex.Message);
+                ShowToast("Перетащи папку игры прямо в окно", ToastKind.Info);
+                return null;
+            }
         }
 
         private void SetGameRoot(string path, bool notify)
@@ -575,11 +799,11 @@ namespace InsightwareLoader
             try
             {
                 LicenseClient.WriteHandoff(_gameRoot, _activatedKey);
-                AppendLog("Ключ передан игре: " + LicenseClient.HandoffPath(_gameRoot));
+                AppendLog("Ключ передан игре.");
             }
             catch (Exception ex)
             {
-                AppendLog("Не удалось записать ключ в игру: " + ex.Message);
+                AppendLog("Не удалось передать ключ: " + ex.Message);
             }
         }
 
@@ -596,6 +820,11 @@ namespace InsightwareLoader
             AuthActivateBtn.IsEnabled = !busy;
             BepConfirmBtn.IsEnabled = !busy;
             BepSkipBtn.IsEnabled = !busy;
+
+            if (busy)
+                StartShine();
+            else
+                StopShine();
         }
 
         private void LogToggle_Click(object sender, RoutedEventArgs e)
@@ -619,7 +848,8 @@ namespace InsightwareLoader
         }
 
         // Minimal rectangular toasts: one at a time, colored left edge,
-        // fade + rise in, fade out. Never overflows the window.
+        // spring slide from the bottom-right, fade out and drop. Never
+        // overflows the window.
         private void ShowToast(string text, ToastKind kind)
         {
             ToastHost.Children.Clear();
@@ -652,35 +882,33 @@ namespace InsightwareLoader
             };
             ToastHost.Children.Add(slip);
 
-            var tf = new TranslateTransform(0, 10);
+            var tf = new TranslateTransform(28, 14);
             slip.RenderTransform = tf;
 
-            var sb = new Storyboard();
-            var fadeIn = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(180));
-            var rise = new DoubleAnimation(10, 0, TimeSpan.FromMilliseconds(220))
-            {
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-            };
-            var fadeOut = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(260))
-            {
-                BeginTime = TimeSpan.FromSeconds(2.6)
-            };
-            Storyboard.SetTarget(fadeIn, slip);
-            Storyboard.SetTargetProperty(fadeIn, new PropertyPath("Opacity"));
-            Storyboard.SetTarget(rise, tf);
-            Storyboard.SetTargetProperty(rise, new PropertyPath("Y"));
-            Storyboard.SetTarget(fadeOut, slip);
-            Storyboard.SetTargetProperty(fadeOut, new PropertyPath("Opacity"));
-            sb.Children.Add(fadeIn);
-            sb.Children.Add(rise);
-            sb.Children.Add(fadeOut);
+            var fadeIn = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200)) { EasingFunction = Out };
+            var tx = new DoubleAnimation(28, 0, TimeSpan.FromMilliseconds(340)) { EasingFunction = Spring };
+            var ty = new DoubleAnimation(14, 0, TimeSpan.FromMilliseconds(300)) { EasingFunction = Out };
+            slip.BeginAnimation(UIElement.OpacityProperty, fadeIn);
+            tf.BeginAnimation(TranslateTransform.XProperty, tx);
+            tf.BeginAnimation(TranslateTransform.YProperty, ty);
 
+            var fadeOut = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(240))
+            {
+                BeginTime = TimeSpan.FromSeconds(2.8),
+                EasingFunction = Out
+            };
+            var tyOut = new DoubleAnimation(0, 8, TimeSpan.FromMilliseconds(240))
+            {
+                BeginTime = TimeSpan.FromSeconds(2.8),
+                EasingFunction = Out
+            };
             fadeOut.Completed += (s, _) =>
             {
                 if (!_closing)
                     ToastHost.Children.Remove(slip);
             };
-            sb.Begin(this);
+            slip.BeginAnimation(UIElement.OpacityProperty, fadeOut);
+            tf.BeginAnimation(TranslateTransform.YProperty, tyOut);
         }
 
         private void MinBtn_Click(object sender, RoutedEventArgs e)

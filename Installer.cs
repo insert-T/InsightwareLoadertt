@@ -120,7 +120,7 @@ namespace InsightwareLoader
             IProgress<string> log,
             IProgress<(string file, double pct)> progress)
         {
-            log.Report("Загрузка сборки: " + ZipUrl);
+            log.Report("Загрузка сборки…");
             byte[] zipBytes;
             try
             {
@@ -129,8 +129,7 @@ namespace InsightwareLoader
             catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
             {
                 throw new InvalidOperationException(
-                    "Репозиторий пуст или недоступен (" + SourceLabel + ", ветка " + Branch +
-                    "). Запушь файлы мода и попробуй снова.");
+                    "Сборка недоступна. Проверь соединение и попробуй позже.");
             }
             log.Report("Загружено " + (zipBytes.Length / 1048576.0).ToString("0.##") + " MB, распаковка…");
 
@@ -164,7 +163,7 @@ namespace InsightwareLoader
 
             if (entries.Count == 0)
                 throw new InvalidOperationException(
-                    "В репозитории нет устанавливаемых файлов. Проверь " + Owner + "/" + Repo + " и ветку " + Branch + ".");
+                    "Сборка пуста: файлов для установки нет. Попробуй позже.");
 
             log.Report("Файлов к установке: " + entries.Count);
 
@@ -209,7 +208,7 @@ namespace InsightwareLoader
                 Path.Combine(gameRoot, ManifestName),
                 JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }));
 
-            log.Report("Манифест записан: " + ManifestName + " (" + manifest.Files.Count + " файлов), сборка " + manifest.Version);
+            log.Report("Манифест записан, сборка " + manifest.Version);
             return report;
         }
 

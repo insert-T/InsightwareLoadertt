@@ -183,7 +183,7 @@ namespace InsightwareLoader
             }
             catch (Exception ex)
             {
-                r.Error = ex.Message;
+                r.Error = "Нет подключения к сети.";
             }
             return r;
         }
@@ -197,7 +197,7 @@ namespace InsightwareLoader
             int idx = t.LastIndexOf(marker, StringComparison.Ordinal);
             if (idx < 0)
             {
-                error = "Registry has no signature.";
+                error = "Данные лицензий повреждены.";
                 return false;
             }
 
@@ -216,7 +216,7 @@ namespace InsightwareLoader
                     if (!rsa.VerifyData(Encoding.UTF8.GetBytes(payload), sig,
                             HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1))
                     {
-                        error = "Registry signature is invalid.";
+                        error = "Данные лицензий не прошли проверку.";
                         return false;
                     }
                 }
@@ -224,7 +224,7 @@ namespace InsightwareLoader
             }
             catch (Exception ex)
             {
-                error = "Registry signature check failed: " + ex.Message;
+                error = "Проверка подписи не удалась.";
                 return false;
             }
         }
@@ -292,13 +292,14 @@ namespace InsightwareLoader
             var result = new LicenseCheck();
             string key = NormalizeKey(rawKey);
             string id = Sha256Hex("IWK1|" + key);
-            string lastError = "Registry unavailable.";
+            string lastError = "База лицензий недоступна.";
 
             int[] passes = { 1, 0 }; // 1 = fresh API, 0 = raw CDN
             for (int pi = 0; pi < passes.Length; pi++)
             {
                 bool fresh = passes[pi] == 1;
-                log("Загрузка registry.dat (" + (fresh ? "API" : "CDN") + ")…");
+                if (fresh)
+                    log("Проверка лицензии…");
                 RegistryFetch reg = await FetchRegistryAsync(fresh);
 
                 if (!reg.Ok)
@@ -311,7 +312,7 @@ namespace InsightwareLoader
 
                 if (!TryReadRegistry(reg.Text, out long seq, out _, out string err))
                 {
-                    log("Отказ: " + err);
+                    log("Проверка не удалась: " + err);
                     lastError = err;
                     continue;
                 }

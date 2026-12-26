@@ -15,6 +15,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Resource Include="InsightwareProductIcon.jpg" />
+    <Resource Include="RepoCapsule.png" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- The folder the loader installs from; ships next to the exe. -->
     <Content Include="files\**\*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
