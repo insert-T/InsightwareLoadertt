@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>InsightwareLoader</AssemblyName>
+    <RootNamespace>InsightwareLoader</RootNamespace>
+    <Version>1.0.0</Version>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- Self-contained build bundles the .NET runtime (single exe, about 150 MB).
+         See README.md for the exact publish command. -->
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The folder the loader installs from; ships next to the exe. -->
+    <Content Include="files\**\*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>
